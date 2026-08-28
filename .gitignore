@@ -1,0 +1,31 @@
+# Python bytecode and local environments
+__pycache__/
+*.py[cod]
+*$py.class
+.venv/
+venv/
+env/
+
+# Quickshell and QML tooling output
+.qmlls.ini
+qmlls.ini
+*.qmlc
+qmlcachegen/
+
+# User-local configuration and runtime logs
+config.json
+*.log
+*.qslog
+.cache/
+
+# Editor and temporary files
+.vscode/
+.idea/
+*.swp
+*.swo
+*~
+*.orig
+
+# OS metadata
+.DS_Store
+Thumbs.db

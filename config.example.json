@@ -1,0 +1,10 @@
+{
+  "panel_height": 42,
+  "accent": "#d6bcff",
+  "surface": "#17151d",
+  "surface_high": "#25222d",
+  "text": "#eee9f4",
+  "muted": "#aaa3b3",
+  "terminal": "x-terminal-emulator",
+  "pinned_apps": ["firefox", "org.gnome.Nautilus", "org.kde.dolphin"]
+}

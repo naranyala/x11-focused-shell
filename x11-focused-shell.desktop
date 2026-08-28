@@ -1,0 +1,7 @@
+[Desktop Entry]
+Type=Application
+Name=X11 Focused Shell
+Comment=Material-inspired desktop shell for X11
+Exec=quickshell --no-duplicate --config x11-focused-shell
+Terminal=false
+X-GNOME-Autostart-Phase=Panel
