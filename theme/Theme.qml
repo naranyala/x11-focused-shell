@@ -2,9 +2,10 @@ pragma Singleton
 
 import QtQuick
 import Quickshell
+import "../services"
 
 Singleton {
-    property string profile: "violet"
+    property string profile: Config.themeProfile
 
     readonly property var availableProfiles: ["violet", "graphite", "ocean", "rose", "highContrast"]
     readonly property var profiles: ({

@@ -11,6 +11,7 @@ env/
 qmlls.ini
 *.qmlc
 qmlcachegen/
+c-bridge/x11-focused-bridge
 
 # User-local configuration and runtime logs
 config.json

@@ -5,6 +5,7 @@ Item {
     property string icon: ""
     property string label: ""
     property bool active: false
+    property bool available: true
     signal clicked()
 
     implicitWidth: 150
@@ -14,6 +15,7 @@ Item {
         anchors.fill: parent
         radius: Theme.tileRadius
         color: active ? Theme.accent : Theme.surfaceRaised
+        opacity: available ? 1 : 0.48
         border.color: active ? Theme.accentStrong : Theme.outline
     }
 
@@ -37,6 +39,7 @@ Item {
 
     MouseArea {
         anchors.fill: parent
+        enabled: parent.available
         onClicked: parent.clicked()
     }
 }

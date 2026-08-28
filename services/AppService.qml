@@ -3,22 +3,19 @@ pragma Singleton
 import QtQuick
 import Quickshell
 import Quickshell.Io
+import "."
 
 Singleton {
     id: root
 
-    // Match values are compared with WM_CLASS. Change this list to customize the dock.
-    property var pinnedApps: [
-        { id: "firefox", label: "Firefox", match: "firefox", icon: "F", command: ["firefox"] },
-        { id: "files", label: "Files", match: "nautilus", icon: "N", command: ["nautilus"] },
-        { id: "terminal", label: "Terminal", match: "qterminal", icon: "T", command: ["x-terminal-emulator"] }
-    ]
+    // Match values are compared with WM_CLASS and come from the user config.
+    property var pinnedApps: Config.pinnedApps
 
     property var windows: []
     property var apps: []
     property string activeWindowId: ""
 
-    readonly property string scanCommand: [
+    readonly property string xpropScanCommand: [
         "active=$(xprop -root _NET_ACTIVE_WINDOW 2>/dev/null | sed -n 's/.*# //p');",
         "printf 'A\\t%s\\n' \"$active\";",
         "clients=$(xprop -root _NET_CLIENT_LIST 2>/dev/null | sed -n 's/.*# //p' | tr ',' ' ');",
@@ -33,12 +30,36 @@ Singleton {
         "done"
     ].join(" ")
 
+    readonly property string windowCommand: [
+        "if [ -x \"$HOME/.local/bin/x11-focused-bridge\" ]; then",
+        "\"$HOME/.local/bin/x11-focused-bridge\" snapshot;",
+        "elif command -v x11-focused-bridge >/dev/null 2>&1; then",
+        "x11-focused-bridge snapshot;",
+        "else",
+        root.xpropScanCommand,
+        "fi"
+    ].join(" ")
+
+    property string terminalCommand: ""
+
     Process {
         id: scanProcess
-        command: ["sh", "-c", root.scanCommand]
+        command: ["sh", "-c", root.windowCommand]
         running: true
         stdout: StdioCollector {
             onStreamFinished: root.updateSnapshot(text)
+        }
+    }
+
+    Process {
+        id: terminalProcess
+        command: ["sh", "-c", "for candidate in x-terminal-emulator qterminal lxterminal; do if command -v \"$candidate\" >/dev/null 2>&1; then printf '%s' \"$candidate\"; break; fi; done"]
+        running: true
+        stdout: StdioCollector {
+            onStreamFinished: {
+                root.terminalCommand = text.trim()
+                root.apps = root.buildAppList(root.windows)
+            }
         }
     }
 
@@ -54,6 +75,28 @@ Singleton {
         let active = ""
 
         for (const line of snapshot.trim().split(/\n/)) {
+            if (!line.trim()) continue
+
+            try {
+                const record = JSON.parse(line)
+                if (record.type === "active") {
+                    active = record.id || ""
+                } else if (record.type === "window" && record.id && record.class) {
+                    discovered.push({
+                        windowId: record.id,
+                        className: record.class,
+                        title: record.title || record.class,
+                        desktop: record.desktop,
+                        hidden: Boolean(record.hidden),
+                        urgent: Boolean(record.urgent),
+                        active: record.id === active
+                    })
+                }
+                continue
+            } catch (error) {
+                // The xprop fallback uses the legacy tab-separated format.
+            }
+
             const fields = line.split("\t")
             if (fields[0] === "A") {
                 active = fields[1] || ""
@@ -92,7 +135,7 @@ Singleton {
                 id: pinned.id,
                 label: pinned.label,
                 icon: pinned.icon || pinned.label.charAt(0).toUpperCase(),
-                command: pinned.command,
+                command: appCommand(pinned),
                 windowId: matches.length > 0 ? matches[0].windowId : "",
                 title: matches.length > 0 ? matches[0].title : "Launch " + pinned.label,
                 open: matches.length > 0,
@@ -122,11 +165,32 @@ Singleton {
         return result
     }
 
+    function appCommand(app) {
+        if (app.id === "terminal") return terminalCommand ? [terminalCommand] : []
+        return app.command || []
+    }
+
     function activate(app) {
         if (app.windowId) {
-            Quickshell.execDetached(["sh", "-c", "if command -v wmctrl >/dev/null 2>&1; then wmctrl -ia \"$1\"; elif command -v xdotool >/dev/null 2>&1; then xdotool windowactivate --sync \"$1\"; fi", "x11-focused-shell", app.windowId])
+            if (bridgeAvailable) {
+                Quickshell.execDetached([bridgeExecutable, "activate", app.windowId])
+            } else {
+                Quickshell.execDetached(["sh", "-c", "if command -v wmctrl >/dev/null 2>&1; then wmctrl -ia \"$1\"; elif command -v xdotool >/dev/null 2>&1; then xdotool windowactivate --sync \"$1\"; fi", "x11-focused-shell", app.windowId])
+            }
         } else if (app.command && app.command.length > 0) {
             Quickshell.execDetached(app.command)
         }
+    }
+
+    readonly property bool bridgeAvailable: bridgeOutput.text.trim() !== "no"
+    readonly property string bridgeExecutable: bridgeOutput.text.trim() === "user"
+        ? (Quickshell.env("HOME") + "/.local/bin/x11-focused-bridge")
+        : "x11-focused-bridge"
+
+    Process {
+        id: bridgeCheck
+        command: ["sh", "-c", "if [ -x \"$HOME/.local/bin/x11-focused-bridge\" ]; then printf user; elif command -v x11-focused-bridge >/dev/null 2>&1; then printf path; else printf no; fi"]
+        running: true
+        stdout: StdioCollector { id: bridgeOutput }
     }
 }

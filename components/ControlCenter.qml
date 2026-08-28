@@ -45,26 +45,30 @@ Item {
 
             ToggleTile {
                 icon: "o"
-                label: Services.network
+                label: Services.wifiAvailable ? Services.network : "Wi-Fi unavailable"
                 active: Services.network === "Wi-Fi"
+                available: Services.wifiAvailable
                 onClicked: Services.toggleWifi()
             }
             ToggleTile {
                 icon: "~"
-                label: "Bluetooth"
+                label: Services.bluetoothAvailable ? "Bluetooth" : "Bluetooth unavailable"
                 active: false
+                available: Services.bluetoothAvailable
                 onClicked: Services.toggleBluetooth()
             }
             ToggleTile {
                 icon: Services.muted ? "x" : "="
                 label: Services.muted ? "Muted" : "Sound"
                 active: !Services.muted
+                available: Services.audioAvailable
                 onClicked: Services.toggleMute()
             }
             ToggleTile {
                 icon: "[]"
-                label: "Lock"
+                label: Services.lockAvailable ? "Lock" : "Lock unavailable"
                 active: false
+                available: Services.lockAvailable
                 onClicked: Services.lockScreen()
             }
         }
@@ -108,6 +112,7 @@ Item {
                 from: 0
                 to: 100
                 value: Services.volumePercent
+                enabled: Services.audioAvailable
                 onMoved: Services.setVolume(value)
             }
             Text { text: Services.volume; color: Theme.text; Layout.minimumWidth: 35 }
@@ -129,6 +134,7 @@ Item {
                 from: 1
                 to: 100
                 value: 70
+                enabled: Services.brightnessAvailable
                 onMoved: Services.setBrightness(value)
             }
         }

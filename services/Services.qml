@@ -16,6 +16,12 @@ Singleton {
     property string network: "Network"
     property string battery: "--"
     property string lastNotification: "No notifications"
+    property bool wifiAvailable: false
+    property bool bluetoothAvailable: false
+    property bool audioAvailable: false
+    property bool brightnessAvailable: false
+    property bool lockAvailable: false
+    property bool launcherAvailable: false
 
     readonly property var player: Mpris.players.values.length > 0 ? Mpris.players.values[0] : null
     readonly property int notificationCount: notificationServer.trackedNotifications.values.length
@@ -39,7 +45,7 @@ Singleton {
 
     Process {
         id: titleProcess
-        command: ["sh", "-c", "if command -v xdotool >/dev/null 2>&1; then xdotool getactivewindow getwindowname; else printf Desktop; fi"]
+        command: ["sh", "-c", "if command -v xdotool >/dev/null 2>&1; then xdotool getactivewindow getwindowname; else active=$(xprop -root _NET_ACTIVE_WINDOW 2>/dev/null | sed -n 's/.*# //p'); [ -n \"$active\" ] && xprop -id \"$active\" _NET_WM_NAME 2>/dev/null | cut -d '\"' -f 2; fi"]
         running: true
         stdout: StdioCollector {
             onStreamFinished: root.activeTitle = text.trim() || "Desktop"
@@ -78,6 +84,27 @@ Singleton {
         }
     }
 
+    Process {
+        id: availabilityProcess
+        command: ["sh", "-c", "for pair in wifi:nmcli bluetooth:bluetoothctl audio:pactl brightness:brightnessctl launcher:rofi lock:i3lock; do name=${pair%%:*}; command=${pair#*:}; command -v \"$command\" >/dev/null 2>&1 && printf '%s=yes\\n' \"$name\" || printf '%s=no\\n' \"$name\"; done"]
+        running: true
+        stdout: StdioCollector {
+            onStreamFinished: {
+                const state = {}
+                for (const line of text.trim().split(/\n/)) {
+                    const fields = line.split("=")
+                    if (fields.length === 2) state[fields[0]] = fields[1] === "yes"
+                }
+                root.wifiAvailable = Boolean(state.wifi)
+                root.bluetoothAvailable = Boolean(state.bluetooth)
+                root.audioAvailable = Boolean(state.audio)
+                root.brightnessAvailable = Boolean(state.brightness)
+                root.launcherAvailable = Boolean(state.launcher)
+                root.lockAvailable = Boolean(state.lock)
+            }
+        }
+    }
+
     Timer {
         interval: 2000
         running: true
@@ -87,6 +114,7 @@ Singleton {
             volumeProcess.running = true
             networkProcess.running = true
             batteryProcess.running = true
+            availabilityProcess.running = true
         }
     }
 

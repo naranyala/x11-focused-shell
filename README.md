@@ -32,6 +32,7 @@ Current limitations are documented in [Known Limitations](#known-limitations).
 - Dedicated bottom task-manager panel on the first monitor.
 - Pinned app launchers that remain visible when the app is closed.
 - EWMH open-window discovery through the X11 `xprop` utility.
+- Optional standalone XCB/EWMH bridge for JSON-lines window snapshots and actions.
 - Active-window highlighting in the app dock.
 - Existing-window activation through `wmctrl` or `xdotool`.
 - Quickshell MPRIS media-player integration.
@@ -52,6 +53,7 @@ Current limitations are documented in [Known Limitations](#known-limitations).
 | X11 display | Provides the shell display backend | `DISPLAY=:0` available |
 | X11 window manager | Manages normal application windows | Openbox is running |
 | `xprop` | Reads EWMH windows and active-window state | Installed |
+| XCB development libraries | Builds the optional native bridge | Installed |
 
 The app dock requires an X11 window manager that publishes the EWMH properties
 `_NET_CLIENT_LIST` and `_NET_ACTIVE_WINDOW`. The installer checks for the
@@ -65,10 +67,11 @@ prevent Quickshell from starting.
 
 | Feature | Command | Behavior when missing | Current status |
 | --- | --- | --- | --- |
+| Native X11 task adapter | `x11-focused-bridge` | Uses the `xprop` fallback | Buildable from source |
 | App launcher | `rofi` | Launcher button does nothing | Installed |
 | Window activation | `wmctrl` or `xdotool` | Dock can display windows but cannot activate them | `xdotool` installed |
 | Workspace switching | `bspc`, `wmctrl`, or `xdotool` | Workspace buttons do nothing | `xdotool` installed |
-| Active-window title | `xdotool` | Panel title falls back to `Desktop` | Installed |
+| Active-window title | `xdotool` or `xprop` | Panel title falls back to `Desktop` | Installed |
 | Audio status and control | `pactl` | Volume shows `--` and controls do nothing | Installed |
 | Network status and Wi-Fi toggle | `nmcli` | Network status falls back to `Network` | Installed |
 | Media fallback | `playerctl` | Quickshell MPRIS remains primary; fallback is unavailable | Installed |
@@ -99,8 +102,10 @@ other distributions.
 | `qmllint` | Static QML validation | No |
 | `python3` | Validates and runs the GTK fallback | No for Quickshell |
 | `make` | Optional command wrappers | No |
+| `cc`, `pkg-config`, XCB libraries | Builds the optional X11 bridge | No |
 
-The current environment has `qmllint`, `python3`, and GNU Make.
+The current environment has `qmllint`, `python3`, GNU Make, and the XCB bridge
+toolchain.
 
 ## Installation
 
@@ -120,6 +125,7 @@ The installer performs the following actions:
 - Runs Python compilation when `python3` is available.
 - Installs the QML files under the Quickshell user configuration directory.
 - Installs the example configuration file.
+- Builds and installs the optional X11 bridge when its toolchain is available.
 - Installs an X11-session autostart desktop entry.
 
 The default installation locations are:
@@ -128,6 +134,7 @@ The default installation locations are:
 ${XDG_CONFIG_HOME:-$HOME/.config}/quickshell/x11-focused-shell/
 ${XDG_CONFIG_HOME:-$HOME/.config}/autostart/x11-focused-shell.desktop
 ${XDG_CONFIG_HOME:-$HOME/.config}/x11-focused-shell/config.example.json
+${HOME}/.local/bin/x11-focused-bridge
 ```
 
 Use a configuration-only installation when testing manually:
@@ -234,7 +241,8 @@ available on every monitor for per-screen status and quick settings.
 The app dock is implemented by `services/AppService.qml`,
 `components/AppDock.qml`, and `components/AppButton.qml`.
 
-Every 1.5 seconds, `services/AppService.qml` runs an X11 scan that reads:
+Every 1.5 seconds, `services/AppService.qml` runs an X11 scan. It prefers the
+standalone bridge and falls back to `xprop`. Both paths read:
 
 - `_NET_ACTIVE_WINDOW` for the active window ID.
 - `_NET_CLIENT_LIST` for managed client windows.
@@ -298,6 +306,10 @@ shell.qml
 services/
   Services.qml
   AppService.qml
+  Config.qml
+c-bridge/
+  src/main.c
+  Makefile
 theme/
   Theme.qml
 ```
@@ -316,9 +328,9 @@ Quickshell APIs are preferred when available:
 - `Mpris` provides media-player state and controls.
 - `NotificationServer` provides notification tracking.
 
-X11-specific behavior remains command-backed because Quickshell 0.3.1 does not
-provide a generic X11 task-list model. The EWMH adapter is centralized in
-`services/AppService.qml`.
+X11-specific behavior remains adapter-backed because Quickshell 0.3.1 does not
+provide a generic X11 task-list model. `services/AppService.qml` prefers the
+standalone `c-bridge` binary and falls back to its existing `xprop` scanner.
 
 ## File Reference
 
@@ -355,9 +367,22 @@ Status commands are refreshed every two seconds.
 
 ### `services/AppService.qml`
 
-Defines the app-dock singleton. It owns pinned-app definitions, EWMH scanning,
-window filtering, matching, active-state calculation, app-list construction,
-and window activation or launching.
+Defines the app-dock singleton. It owns EWMH snapshot parsing, window filtering,
+matching, active-state calculation, app-list construction, and window activation
+or launching. Pinned app data comes from `services/Config.qml`.
+
+### `services/Config.qml`
+
+Loads `${XDG_CONFIG_HOME:-$HOME/.config}/x11-focused-shell/config.json` with
+Quickshell `FileView`. Missing or invalid files use built-in defaults. Changes
+are watched and applied without changing the installed QML files.
+
+### `c-bridge/`
+
+Contains a standalone C/XCB adapter. `snapshot` emits one JSON object per line
+for the active window and filtered EWMH clients. `activate WINDOW_ID` and
+`close WINDOW_ID` send EWMH client messages without interpolating window IDs into
+shell commands. The bridge is optional; `xprop` remains the source-tree fallback.
 
 ### `components/AppDock.qml`
 
@@ -399,9 +424,8 @@ name. It is not a window-manager configuration.
 
 ### `config.example.json`
 
-Example configuration retained for the GTK fallback and future shared
-configuration work. The current Quickshell runtime does not read this file.
-Pinned Quickshell apps are currently defined directly in `services/AppService.qml`.
+Example configuration for the Quickshell runtime. Copy it to the user config
+path as `config.json` to customize the theme and pinned apps.
 
 ### `x11_focused_shell.py`
 
@@ -429,14 +453,21 @@ command. It is not required for installation or execution.
 
 ### Pinned Apps
 
-Edit the `pinnedApps` list near the top of `services/AppService.qml`:
+Copy `config.example.json` to the user config path, then edit its `pinned_apps`
+array:
 
-```qml
-property var pinnedApps: [
-    { id: "firefox", label: "Firefox", match: "firefox", icon: "F", command: ["firefox"] },
-    { id: "files", label: "Files", match: "nautilus", icon: "N", command: ["nautilus"] },
-    { id: "terminal", label: "Terminal", match: "qterminal", icon: "T", command: ["x-terminal-emulator"] }
-]
+```sh
+install -Dm644 config.example.json \
+  "${XDG_CONFIG_HOME:-$HOME/.config}/x11-focused-shell/config.json"
+```
+
+```json
+{
+  "theme": "violet",
+  "pinned_apps": [
+    { "id": "firefox", "label": "Firefox", "match": "firefox", "icon": "F", "command": ["firefox"] }
+  ]
+}
 ```
 
 Each entry has these fields:
@@ -449,9 +480,8 @@ Each entry has these fields:
 | `icon` | Text initial currently shown in the dock |
 | `command` | Argument-separated command launched when no window is open |
 
-Use a command that exists on the target system. The current default terminal
-command is `x-terminal-emulator`; on this Artix installation, change it to
-`["qterminal"]` if the generic command is unavailable.
+The terminal entry automatically selects the first available command from
+`x-terminal-emulator`, `qterminal`, and `lxterminal`.
 
 ### Theme
 
@@ -466,12 +496,10 @@ updates the current shell immediately:
 | `rose` | Warm plum with pink accents | Large rounded surfaces |
 | `highContrast` | Black, white, and yellow | Thick borders, compact corners |
 
-The selected profile is not persisted and returns to `violet` after restart.
-To choose a different startup style, change the `profile` property in
-`theme/Theme.qml`:
+The selected startup profile is read from the JSON `theme` field:
 
-```qml
-property string profile: "ocean"
+```json
+{ "theme": "ocean" }
 ```
 
 The available profile names are listed in `availableProfiles`. Each profile
@@ -500,24 +528,9 @@ reserved EWMH zone.
 
 ### Example JSON
 
-`config.example.json` currently contains these fields:
-
-| Field | Example | Current consumer |
-| --- | --- | --- |
-| `panel_height` | `42` | GTK fallback only |
-| `accent` | `#d6bcff` | GTK fallback only |
-| `surface` | `#17151d` | GTK fallback only |
-| `surface_high` | `#25222d` | GTK fallback only |
-| `text` | `#eee9f4` | GTK fallback only |
-| `muted` | `#aaa3b3` | GTK fallback only |
-| `terminal` | `x-terminal-emulator` | GTK fallback configuration |
-| `pinned_apps` | Firefox, Nautilus, Dolphin identifiers | Reserved; not consumed yet |
-
-The file is an example, not an automatically loaded configuration. The GTK
-fallback reads `config.json`, not `config.example.json`. The Quickshell runtime
-currently reads neither JSON file; change `theme/Theme.qml` and
-`services/AppService.qml`
-directly when customizing the active shell.
+The supported fields are `theme` and `pinned_apps`. Each pinned app supports
+`id`, `label`, `match`, `icon`, and an argument-separated `command` array.
+Invalid JSON or invalid app entries are ignored in favor of defaults.
 
 ## Validation and Development
 
@@ -530,13 +543,16 @@ Run the complete project check with:
 Run QML lint directly with:
 
 ```sh
-qmllint -I . shell.qml components/Panel.qml components/BottomPanel.qml components/ControlCenter.qml services/Services.qml services/AppService.qml theme/Theme.qml components/ActionButton.qml components/ToggleTile.qml components/AppDock.qml components/AppButton.qml
+qmllint -I . shell.qml components/Panel.qml components/BottomPanel.qml components/ControlCenter.qml services/Config.qml services/Services.qml services/AppService.qml theme/Theme.qml components/ActionButton.qml components/ToggleTile.qml components/AppDock.qml components/AppButton.qml
 ```
 
 Compile the fallback directly with:
 
 ```sh
 python3 -m py_compile x11_focused_shell.py
+```
+
+make -C c-bridge check
 ```
 
 Start the shell in the foreground during development:
@@ -614,17 +630,16 @@ process `PATH`.
 ## Known Limitations
 
 - X11 only. Wayland layer-shell APIs are not used or supported by this design.
-- The app dock depends on EWMH properties and `xprop` rather than a native
-  Quickshell X11 task-list API.
+- The app dock depends on EWMH properties rather than a native Quickshell X11
+  task-list API. The C bridge is optional and `xprop` is retained as a fallback.
 - Open windows are matched to pinned apps using `WM_CLASS` substrings.
-- Pinned app definitions are hardcoded in `services/AppService.qml`.
 - Theme profiles are hardcoded in `theme/Theme.qml` and are not persisted.
-- `config.example.json` is not consumed by the current Quickshell runtime.
+- JSON configuration currently covers pinned apps and the startup theme only.
 - The bottom task panel and app dock are shown only on the first screen.
 - Workspace count and active workspace state are currently fixed to five buttons
   with button `1` emphasized.
 - Dock icons are text initials, not desktop-file icons.
-- Window activation requires `wmctrl` or `xdotool`.
+- Window activation uses the bridge when installed, then `wmctrl` or `xdotool`.
 - Bluetooth and launcher controls are optional command integrations.
 - The notification server may be unavailable when another daemon owns the
   notification D-Bus name.
@@ -647,7 +662,8 @@ process `PATH`.
 
 The next improvements should be isolated and validated one at a time:
 
-- Load pinned apps and theme profile values from a real JSON-backed QML configuration.
+- Add bridge `watch` mode and event-driven window updates.
+- Add robust window grouping, urgency, workspace, close, and task-menu behavior.
 - Resolve desktop-file application icons instead of text initials.
 - Add a native Quickshell system-tray surface.
 - Add actual current-workspace detection for supported window managers.

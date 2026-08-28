@@ -7,6 +7,7 @@ CONFIG_HOME=${XDG_CONFIG_HOME:-"$HOME/.config"}
 QUICKSHELL_DIR="$CONFIG_HOME/quickshell/$NAME"
 AUTOSTART_FILE="$CONFIG_HOME/autostart/$NAME.desktop"
 SAMPLE_FILE="$CONFIG_HOME/$NAME/config.example.json"
+BRIDGE_BINARY="$HOME/.local/bin/x11-focused-bridge"
 
 usage() {
     cat <<EOF
@@ -64,7 +65,7 @@ check_dependencies() {
     done
 
     printf '\nDevelopment tools:\n'
-    for command in qmllint python3 make; do
+    for command in qmllint python3 make cc pkg-config; do
         printf '%-22s' "$command"
         if has_command "$command"; then
             printf 'available\n'
@@ -72,6 +73,17 @@ check_dependencies() {
             printf 'missing\n'
         fi
     done
+
+    printf '%-22s' "x11 bridge"
+    if [ -x "$BRIDGE_BINARY" ]; then
+        printf 'installed (%s)\n' "$BRIDGE_BINARY"
+    elif has_command x11-focused-bridge; then
+        printf 'installed (%s)\n' "$(command -v x11-focused-bridge)"
+    elif has_command cc && has_command pkg-config && pkg-config --exists xcb xcb-ewmh xcb-icccm; then
+        printf 'buildable from source\n'
+    else
+        printf 'fallback only\n'
+    fi
 
     if [ "$missing" -ne 0 ]; then
         printf '\nMissing required dependencies.\n' >&2
@@ -85,7 +97,7 @@ check_project() {
         qmllint -I "$ROOT" \
             "$ROOT/shell.qml" "$ROOT/components/Panel.qml" \
             "$ROOT/components/ControlCenter.qml" "$ROOT/services/Services.qml" \
-            "$ROOT/services/AppService.qml" "$ROOT/theme/Theme.qml" \
+            "$ROOT/services/AppService.qml" "$ROOT/services/Config.qml" "$ROOT/theme/Theme.qml" \
             "$ROOT/components/ActionButton.qml" "$ROOT/components/ToggleTile.qml" \
             "$ROOT/components/AppDock.qml" "$ROOT/components/AppButton.qml" \
             "$ROOT/components/BottomPanel.qml"
@@ -95,6 +107,7 @@ check_project() {
 
     if has_command python3; then
         python3 -m py_compile "$ROOT/x11_focused_shell.py"
+        python3 -m json.tool "$ROOT/config.example.json" >/dev/null
     else
         printf 'Skipping fallback Python check: python3 is not installed.\n'
     fi
@@ -104,6 +117,17 @@ install_configuration() {
     check_dependencies
     check_project
 
+    if has_command cc && has_command pkg-config && pkg-config --exists xcb xcb-ewmh xcb-icccm; then
+        install -d "$(dirname "$BRIDGE_BINARY")"
+        cc -std=c11 -Wall -Wextra -Wpedantic -O2 \
+            "$ROOT/c-bridge/src/main.c" \
+            $(pkg-config --cflags --libs xcb xcb-ewmh xcb-icccm) \
+            -o "$BRIDGE_BINARY"
+        printf 'Installed X11 bridge at %s\n' "$BRIDGE_BINARY"
+    else
+        printf 'Skipping X11 bridge build; xprop fallback remains enabled.\n'
+    fi
+
     install -d "$QUICKSHELL_DIR"
     for file in shell.qml; do
         install -Dm644 "$ROOT/$file" "$QUICKSHELL_DIR/$file"
@@ -111,7 +135,7 @@ install_configuration() {
     for file in components/ActionButton.qml components/AppButton.qml components/AppDock.qml \
         components/BottomPanel.qml components/ControlCenter.qml components/Panel.qml \
         components/ToggleTile.qml \
-        services/AppService.qml services/Services.qml theme/Theme.qml; do
+        services/AppService.qml services/Config.qml services/Services.qml theme/Theme.qml; do
         install -Dm644 "$ROOT/$file" "$QUICKSHELL_DIR/$file"
     done
     install -Dm644 "$ROOT/config.example.json" "$SAMPLE_FILE"
@@ -129,7 +153,7 @@ install_configuration() {
 
 uninstall_configuration() {
     rm -rf "$QUICKSHELL_DIR"
-    rm -f "$SAMPLE_FILE" "$AUTOSTART_FILE"
+    rm -f "$SAMPLE_FILE" "$AUTOSTART_FILE" "$BRIDGE_BINARY"
     printf 'Removed %s from %s\n' "$NAME" "$QUICKSHELL_DIR"
 }
 
